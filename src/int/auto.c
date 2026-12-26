@@ -1,6 +1,6 @@
 /**
  * @author Sean Hobeck
- * @date 2026-11-12
+ * @date 2026-12-26
  */
 #include "auto.h"
 
@@ -63,8 +63,6 @@
  *  |fwrite(p)      |.                  |
  *  |close(l/u)     |_close(ms)         |
  *  |fclose(p)      |.                  |
- *  |getenv(l/u)    |n/a                |
- *  |getpid(l/u)    |n/a                |
  *  |time(p)        |.                  |
  *  |rand(p)        |rand_s(ms)         |
  *  =====================================
@@ -129,14 +127,14 @@
 
 /** macro for each of the unix/linux autostubs. */
 #define NIX_AUTOSTUBS(M) \
-    M(read, ssize_t, (int fd, void* buf, size_t count), (fd, buf, count), 0x0, 0) \
-    M(write, ssize_t, (int fd, void* buf, size_t count), (fd, buf, count), 0x0, 0) \
-    M(close, int, (int fd), (fd), 0x0, 0) \
-    M(getenv, char*, ( char* name), (name), 0x0, 0)
+    M(read, ssize_t, (int fd, void* buf, size_t count), (fd, buf, count), -1, 0) \
+    M(write, ssize_t, (int fd, void* buf, size_t count), (fd, buf, count), -1, 0) \
+    M(close, int, (int fd), (fd), -1, 0) \
+    M(getenv, char*, ( char* name), (name), -1, 0)
 
 /** macro for each of the extra nix-compliant autostubs (ones that need custom defn). */
 #define EXTRA_NIX_AUTOSTUBS(M) \
-    M(open, 0, 0, 0, 0, 0) \
+    M(open, 0, 0, 0, -1, 0) \
 
 /** macro for each of the windows autostubs. */
 #define WIN_AUTOSTUBS(M) \
@@ -326,7 +324,7 @@ stub_open(const char* pathname, int flags, ...) {
         e_tapi_condition_result_t result;
         if (mode != 0x0) result = autostub.condition(0x0, pathname, flags, mode);
         else result = autostub.condition(0x0, pathname, flags);
-        if (result == E_TAPI_CONDITION_FAIL) return 0x0;
+        if (result == E_TAPI_CONDITION_FAIL) return -1;
     }
     if (mode != 0x0) return open(pathname, flags, mode);
     return open(pathname, flags);

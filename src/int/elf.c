@@ -1,6 +1,6 @@
 /**
  * @author Sean Hobeck
- * @date 2026-11-12
+ * @date 2026-12-22
  */
 #include "elf.h"
 #ifdef TAPI_LINUX
@@ -254,12 +254,12 @@ elf_parse(const char* path) {
         fclose(file);
         return 0x0;
     }
-    fclose(file);
 
     /* check if the elf is valid. */
     if (size < EI_NIDENT || !e_intt_passed(elf_valid_ident(buffer))) {
         fprintf(stderr, "elf_parse; invalid elf file %s.\n", path);
         free(buffer);
+        fclose(file);
         return 0x0;
     }
 
@@ -269,13 +269,65 @@ elf_parse(const char* path) {
     else if (buffer[EI_CLASS] == ELF_CLASS_64) elf = elf_parse64(buffer, size);
     else fprintf(stderr, "elf_parse; unsupported elf class %d.\n", buffer[EI_CLASS]);
 
+    /* find the associated symbol and string section hdrs. */
+    dyna_foreach(elf->shdrs, elf_shdr_t*, iter)
+        const char* shdr_name = elf_shdr_name(elf, iter);
+        if (shdr_name == 0x0) continue;
+
+        /* for dynamic (P.I.E) symbols and string associations. */
+        if (!strcmp(".dynsym", shdr_name)) ELF_SPC_HDR(ELF_SPC_SYM) = iter;
+        if (!strcmp(".dynstr", shdr_name)) ELF_SPC_HDR(ELF_SPC_STR) = iter;
+        bool is_pltsec = !strcmp(".plt.sec", shdr_name);
+        if (is_pltsec || !strcmp(".plt", shdr_name)) {
+            ELF_SPC_HDR(ELF_SPC_PLT) = iter;
+        }
+        bool is_relplt = !strcmp(".rel.plt", shdr_name);
+        if (is_relplt || !strcmp(".rela.plt", shdr_name)) { 
+            ELF_SPC_HDR(ELF_SPC_REL) = iter;
+            elf->is_rel = is_relplt;
+        }
+    dyna_endforeach(elf->shdrs);
+
+    /* if we didn't find the section headers then we can't continue. */
+    if (!ELF_SPC_HDR(ELF_SPC_SYM) || !ELF_SPC_HDR(ELF_SPC_STR) || \
+        !ELF_SPC_HDR(ELF_SPC_REL) || !ELF_SPC_HDR(ELF_SPC_PLT)) {
+        fprintf(stderr, "elf_parse; could not find section headers, are you in debug?\n");
+        free(buffer);
+        fclose(file);
+        return 0x0;
+    }
+
+    /* allocate for the symbols. */
+    elf->spec[ELF_SPC_SYM] = malloc(ELF_SPC_HDR(ELF_SPC_SYM)->sh_size);
+    elf->spec[ELF_SPC_STR] = malloc(ELF_SPC_HDR(ELF_SPC_SYM)->sh_size);
+    elf->spec[ELF_SPC_REL] = malloc(ELF_SPC_HDR(ELF_SPC_SYM)->sh_size);
+    elf->spec[ELF_SPC_PLT] = malloc(ELF_SPC_HDR(ELF_SPC_SYM)->sh_size);
+    if (!elf->spec[ELF_SPC_SYM] || !elf->spec[ELF_SPC_STR] || \
+        !elf->spec[ELF_SPC_REL] || !elf->spec[ELF_SPC_PLT]) {
+        free(elf->spec[ELF_SPC_SYM]);
+        free(elf->spec[ELF_SPC_SYM]);
+        free(elf->spec[ELF_SPC_SYM]);
+        free(elf->spec[ELF_SPC_SYM]);
+        fclose(file);
+        fprintf(stderr, "elf_parse; could not allocate space for elf section headers.\n");
+        return 0x0;
+    }
+    fseek(file, (long)ELF_SPC_HDR(ELF_SPC_SYM)->sh_offset, SEEK_SET);
+    fread(elf->spec[ELF_SPC_SYM], 1u, ELF_SPC_HDR(ELF_SPC_SYM)->sh_size, file);
+    fseek(file, (long)ELF_SPC_HDR(ELF_SPC_STR)->sh_offset, SEEK_SET);
+    fread(elf->spec[ELF_SPC_STR], 1u, ELF_SPC_HDR(ELF_SPC_STR)->sh_size, file);
+    fseek(file, (long)ELF_SPC_HDR(ELF_SPC_REL)->sh_offset, SEEK_SET);
+    fread(elf->spec[ELF_SPC_REL], 1u, ELF_SPC_HDR(ELF_SPC_REL)->sh_size, file);
+    fseek(file, (long)ELF_SPC_HDR(ELF_SPC_PLT)->sh_offset, SEEK_SET);
+    fread(elf->spec[ELF_SPC_PLT], 1u, ELF_SPC_HDR(ELF_SPC_PLT)->sh_size, file);
+    fclose(file); 
+
     /* store path in elf structure. */
     if (elf) {
         size_t len = strlen(path);
         elf->path = calloc(1u, len + 1u);
         strncpy(elf->path, path, len);
     }
-
     free(buffer);
     return elf;
 }
@@ -305,10 +357,6 @@ elf_free(elf_t* elf) {
         tapi_dyna_free(elf->shdrs);
     }
 
-    /* free string table. */
-    free(elf->shstrtab);
-
-    /* free path. */
     free(elf->path);
     free(elf);
 }

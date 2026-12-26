@@ -1,6 +1,6 @@
 /**
  * @author Sean Hobeck
- * @date 2026-09-05
+ * @date 2026-12-22
  */
 #ifndef ELF_H
 #define ELF_H
@@ -48,6 +48,14 @@ typedef enum {
     ELF_MACH_AARCH64 = 183u
 } elf_mach_t;
 
+/** @brief enums for specially assigned headers. */
+typedef enum {
+    ELF_SPC_SYM = 0x0, /* .dynsym */
+    ELF_SPC_STR, /* .dynstr */
+    ELF_SPC_REL, /* .rel.plt | .rela.plt */
+    ELF_SPC_PLT /* .plt | .plt.sec */
+} e_elf_spc_buf_t;
+
 /* program header flags. */
 #define ELF_PF_X 0x1 /* executable. */
 #define ELF_PF_W 0x2 /* writable. */
@@ -57,6 +65,9 @@ typedef enum {
 #define ELF_SHF_WRITE 0x1 /* writable. */
 #define ELF_SHF_ALLOC 0x2 /* occupies memory. */
 #define ELF_SHF_EXECINSTR 0x4 /* executable. */
+
+/* format macro for special headers. */
+#define ELF_SPC_HDR(idx) elf->spec_hdrs[idx]
 
 /** @brief an elf32 program header. */
 typedef struct {
@@ -167,6 +178,9 @@ typedef struct {
     char* shstrtab; /* section header string table. */
     size_t shstrtab_size; /* size of shstrtab. */
     char* path; /* path to the elf file. */
+    uint8_t* spec[4]; /* specific shdr data (.dynsym, ...). */
+    elf_shdr_t* spec_hdrs[4]; /* specific section headers. */
+    uint8_t is_rel; /* is the header .rel or .rela? */
 } elf_t;
 
 /**

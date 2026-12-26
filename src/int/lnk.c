@@ -1,6 +1,6 @@
 /**
  * @author Sean Hobeck
- * @date 2026-11-12
+ * @date 2026-12-24
  */
 #define _GNU_SOURCE /*! needed for dl_iterate_phdr. */
 #include "lnk.h"
@@ -10,9 +10,6 @@
 
 /*! uses strcmp. */
 #include <string.h>
-
-/*! uses calloc, free. */
-#include <stdlib.h>
 
 /*! uses bool, true, false. */
 #include <stdbool.h>
@@ -45,105 +42,85 @@ internal map_t* table;
 /* the elf base address. */
 internal uintptr_t elf_address;
 
-/** a data structure for a pair of the plt[0] size and first entry size (they differ). */
-typedef struct {
-    size_t entry, first;
-} pair_t;
-
 /* first object enumerated is the main program; dlpi_addr is its load bias. */
 internal int
-elf_baddr_callback(struct dl_phdr_info* info, \
-    UNUSED size_t unused1, UNUSED void* unused2) {
+elf_baddrcb(struct dl_phdr_info* info, UNUSED size_t unused1, UNUSED void* unused2) {
     elf_address = info->dlpi_addr;
-    return 1u; /* stop after the first. */
+    return 1u; /* stop after first use. */
 }
 
 /**
- * @brief find more information about the plt (procedural linkage table).
+ * @brief gather traversal info about the plt (procedural linkage table).
  *
- * @param machine the elf machine type.
- * @param plt0_address the address of the first plt entry.
+ * @param mach the elf machine type.
+ * @param addr the address of the first plt entry.
  * @param data the plt section data.
- * @return a struct containing information about the plt.
+ * @param entry [out] plt entry size.
+ * @param first [out] size of the first plt entry.
  */
-internal pair_t*
-find_plt_sizes(elf_mach_t machine, uintptr_t plt0_address, uint8_t* data) {
-    /* each architecture has a different size in entry for each stub within .plt,
-     *  in order to iterate through the entire section we have to know the size of
-     *  the first index (plt0) and the size of the succeeding entries, this varies
-     *  and if you want to learn more about it, i suggest reading some of the articles
-     *  linked below, they are slightly helpful. there are some edge cases for these
-     *  numbers though, ie. bti/pac for aarch64, or even armth and other arm32 eabi's
-     *  (which we support) which makes this problem significantly more difficult.
-     *
-     * ref:
-     *  https://maskray.me/blog/2021-09-19-all-about-procedure-linkage-table
-     *  https://sourceware.org/pipermail/binutils/2002-July/020953.html
-     *  https://github.com/espressif/binutils-esp32ulp/blob/master/bfd/elf32-i386.c#L546C1-L546C26
-     *  https://chromium.googlesource.com/native_client/nacl-toolchain/%2B/6d9e9956805cda3fe461198675ee0bc7bd8ded4b/binutils/bfd/elf64-x86-64.c#380
-     */
-    pair_t* info = calloc(1u, sizeof *info);
-    switch (machine) {
+internal void
+elf_pltsz(elf_mach_t mach, uintptr_t addr, \
+    uint8_t* data, uint64_t* entry, uint64_t* first) {
+    switch (mach) {
         /* i386 and x86_64 are the same. */
         case EM_X86_64:
-        case EM_386:
+        case EM_386: {
             /* x86_64 plt0 can change apparently, not from what i have seen though.
              *  ref: https://groups.google.com/g/x86-64-abi/c/oi3i85b1uI0?pli=1. */
-            info->entry = info->first = 16u;
+            *entry = *first = 16u;
             break;
-            /* aarch64 is 32 for plt0 and 16. */
-        case EM_AARCH64:
-            info->first = 32u;
-            info->entry = 16u;
+        }
+        /* aarch64 is 32 for plt0 and 16. */
+        case EM_AARCH64: {
+            *first = 32u;
+            *entry = 16u;
             break;
+        }
         case EM_ARM: {
-            info->first = 20u;
 
-            /* the only way we can detect plt sizes is by inspecting the first entry, NOT plt0. */
+            /* the only way we can detect plt sizes is by inspecting the first entry. */
             csh arm, thumb;
             cs_open(CS_ARCH_ARM, CS_MODE_ARM, &arm);
             cs_option(arm, CS_OPT_DETAIL, CS_OPT_ON);
             cs_open(CS_ARCH_ARM, CS_MODE_THUMB, &thumb);
             cs_option(thumb, CS_OPT_DETAIL, CS_OPT_ON);
-            cs_insn* insn = 0x0, *thumb_insn = 0x0;
-            size_t arm_count = 0u, thumb_count = 0u;
+            cs_insn* insn = 0x0, *tinsn = 0x0;
+            size_t count = 0u, tcount = 0u;
+            *first = 20u;
 
             /* disassemble the first 4 bytes for arm (checking for bx lr, nop), and then try arm-mode. */
-            uintptr_t start = elf_address + plt0_address + info->first;
-            thumb_count = cs_disasm(thumb, data, 4u, start, 0u, &thumb_insn);
-            arm_count = cs_disasm(arm, data, 12u, start, 0u, &insn);
-            if (thumb_count == 2u) {
+            uintptr_t start = elf_address + addr + 20u;
+            tcount = cs_disasm(thumb, data, 4u, start, 0u, &tinsn);
+            count = cs_disasm(arm, data, 12u, start, 0u, &insn);
+            if (tcount == 2u) {
                 /* if bx lr, nop, then we are dealing with a 16-byte thumb entry. */
-                if (sig_compare(ARMHF_PLT1, &thumb_insn[0]) && \
-                    sig_compare(ARMHF_PLT2, &thumb_insn[1]))
-                    info->entry = 16u;
+                if (sig_compare(ARMHF_PLT1, &tinsn[0]) && sig_compare(ARMHF_PLT2, &tinsn[1]))
+                    *entry = 16u;
             }
             /* if we are matching the arm literal entry type (ldr, add, .word). */
-            if (arm_count == 2u) {
-                if (sig_compare(ARM32L_PLT1, &insn[0]) && \
-                    sig_compare(ARM32L_PLT2, &insn[1]))
-                    info->entry = 16u;
+            if (count == 2u) {
+                if (sig_compare(ARM32L_PLT1, &insn[0]) && sig_compare(ARM32L_PLT2, &insn[1]))
+                    *entry = 16u;
                 else fprintf(stderr, "find_plt_sizes; unknown arm plt entry, doesn't match rare arm32 literal?");
             }
-            else if (arm_count == 3u) {
+            else if (count == 3u) {
                 if (sig_compare(ARM32_PLT1, &insn[0]) && \
                     sig_compare(ARM32_PLT2, &insn[1]) && \
                     sig_compare(ARM32_PLT3, &insn[2]))
-                    info->entry = 12u;
+                    *entry = 12u;
                 else fprintf(stderr, "find_plt_sizes; unknown arm plt entry, doesn't match arm32?");
             }
             else fprintf(stderr, "find_plt_sizes; unknown arm plt entry, doesn't match thumb?");
             cs_close(&arm);
             cs_close(&thumb);
-            cs_free(insn, arm_count);
-            cs_free(thumb_insn, thumb_count);
+            cs_free(insn, count);
+            cs_free(tinsn, tcount);
             break;
         }
         default:
             fprintf(stderr, "find_plt_sizes; unsupported arch.\n");
             break;
     }
-    return info;
 };
 #endif
 
@@ -153,81 +130,26 @@ lnk_init(void)
 {
 #ifdef TAPI_LINUX
     /* get the elf base address. */
-    dl_iterate_phdr(elf_baddr_callback, 0x0);
+    dl_iterate_phdr(elf_baddrcb, 0x0);
+    table = map_make();
 
     /* get the elf structure for the current process. */
     elf_t* elf = elf_parse("/proc/self/exe");
-    table = map_make();
+    elf_shdr_t* plt = elf->spec_hdrs[ELF_SPC_PLT], \
+        *rel = elf->spec_hdrs[ELF_SPC_REL];
+    uint8_t* sym_data = elf->spec[ELF_SPC_SYM], \
+        *str_data = elf->spec[ELF_SPC_STR], \
+        *rel_data = elf->spec[ELF_SPC_REL], \
+        *plt_data = elf->spec[ELF_SPC_PLT];
+    uint64_t entry, first;
+    elf_pltsz(elf->machine, plt->sh_addr, plt_data, &entry, &first);
 
-    /* find the .dynstr, .dynsym, etc... section header locations and read them. */
-    bool is_rel = false;
-    elf_shdr_t* sym = 0x0, *str = 0x0, *rel = 0x0, *plt = 0x0;
-    dyna_foreach(elf->shdrs, elf_shdr_t*, iter)
-        /* for dynamic (PIE) symbols and string associations. */
-        const char* shdr_name = elf_shdr_name(elf, iter);
-        if (shdr_name == 0x0) continue;
-        if (!strcmp(".dynsym", shdr_name)) sym = iter;
-        if (!strcmp(".dynstr", shdr_name)) str = iter;
-
-        /* rela.plt and plt.sec section headers. */
-        bool is_relplt = !strcmp(".rel.plt", shdr_name);
-        if (is_relplt || !strcmp(".rela.plt", shdr_name)) {
-            is_rel = is_relplt;
-            rel = iter;
-        }
-        if (!strcmp(".plt.sec", shdr_name) || !strcmp(".plt", shdr_name)) plt = iter;
-    dyna_endforeach(elf->shdrs);
-
-    /* if we didn't find the section headers then we can't continue. */
-    if (!sym || !str || !rel || !plt) {
-        fprintf(stderr, "pltr_init; could not find section headers, are you in debug?\n");
-        return;
-    }
-
-    /* allocate for the symbols. */
-    void* sym_data = calloc(1u, sym->sh_size), \
-        *str_data = calloc(1u, str->sh_size), \
-        *rel_data = calloc(1u, rel->sh_size), \
-        *plt_data = calloc(1u, plt->sh_size);
-    if (!sym_data || !str_data || !rel_data || !plt_data) {
-        free(sym_data);
-        free(str_data);
-        free(rel_data);
-        free(plt_data);
-        fprintf(stderr, "pltr_init; could not allocate memory for section hdr data.\n");
-        return;
-    }
-
-    /* open the elf executable, read the .dynstr and .dynsym data at once. */
-    FILE* fptr = fopen(elf->path, "rb");
-    if (!fptr) {
-        free(sym_data);
-        free(str_data);
-        free(rel_data);
-        free(plt_data);
-        fprintf(stderr, "pltr_init; could not open file %s!\n", elf->path);
-        return;
-    }
-    fseek(fptr, (long)sym->sh_offset, SEEK_SET);
-    fread(sym_data, 1u, sym->sh_size, fptr);
-    fseek(fptr, (long)str->sh_offset, SEEK_SET);
-    fread(str_data, 1u, str->sh_size, fptr);
-    fseek(fptr, (long)rel->sh_offset, SEEK_SET);
-    fread(rel_data, 1u, rel->sh_size, fptr);
-    fseek(fptr, (long)plt->sh_offset, SEEK_SET);
-    fread(plt_data, 1u, plt->sh_size, fptr);
-    fclose(fptr);
-
-    /* gather the pair of plt0 size and first entry size. */
-    pair_t* pair = find_plt_sizes(elf->machine, plt->sh_addr, plt_data);
-
-    /* for each class. */
     if (elf->class == ELF_CLASS_64) {
-        elf64_rela_t* p_rel = rel_data;
-        elf64_sym_t* p_sym = sym_data;
+        elf64_rela_t* p_rel = (elf64_rela_t*)rel_data;
+        elf64_sym_t* p_sym = (elf64_sym_t*)sym_data;
         size_t num_rel = rel->sh_size / rel->sh_entsize;
 
-        /* are we iterating over plt.sec? if so ignore plt0. */
+        /* are we iterating over plt.sec? if so, ignore plt0. */
         uintptr_t plt_address = plt->sh_addr;
         bool is_pltsec = !strcmp(".plt.sec", elf_shdr_name(elf, plt));
 
@@ -236,75 +158,62 @@ lnk_init(void)
             uint32_t sym_idx = ELF64_R_SYM(p_rel[i].r_info);
             if (sym_idx == 0) continue;
 
-            /* calculate the name for the symbol. */
+            /* calculate the name and addr for the symbol. */
             char* name = (char*)str_data + p_sym[sym_idx].st_name;
             if (!name || name[0] == '\0' || name[0] == '_') continue;
-            if (strstr(name, "tapi_")) continue; /* we want to ignore tapi symbols. */
+            if (strstr(name, "tapi_")) continue;
 
-            /* calculate the associated stub address. */
-            uintptr_t offset = pair->first + pair->entry * i;
-            if (is_pltsec) offset -= pair->first;
+            uintptr_t offset = first + entry * i;
+            if (is_pltsec) offset -= first;
             void* assoc_addr = (void*)(elf_address + plt_address + offset);
-
-            /* create a plt entry and add it. */
             map_push(table, name, assoc_addr);
         }
     }
     else if (elf->class == ELF_CLASS_32) {
-        elf32_sym_t* p_sym = sym_data;
+        elf32_sym_t* p_sym = (elf32_sym_t*)sym_data;
         size_t num_rel = rel->sh_size / rel->sh_entsize;
         uintptr_t plt_address = plt->sh_addr;
 
-        /* iterate... */
-        if (is_rel) {
-            elf32_rel_t* p_rel = rel_data;
+        /* determine if we are using .rel.plt or .rela.plt */
+        if (elf->is_rel) {
+            elf32_rel_t* p_rel = (elf32_rel_t*)rel_data;
             for (size_t i = 0u; i < num_rel; i++) {
                 uint32_t sym_idx = ELF32_R_SYM(p_rel[i].r_info);
                 if (sym_idx == 0) continue;
 
-                /* calculate the name for the symbol. */
                 char* name = (char*)str_data + p_sym[sym_idx].st_name;
                 if (!name || name[0] == '\0') continue;
-                if (strstr(name, "tapi_")) continue; /* we want to ignore tapi symbols. */
+                if (strstr(name, "tapi_")) continue;
 
-                /* calculate the associated stub address. */
-                uintptr_t offset = pair->first + pair->entry * i;
+                uintptr_t offset = first + entry * i;
                 void* assoc_addr = (void*)(elf_address + plt_address + offset);
-
-                /* create a plt entry and add it. */
                 if (!strcmp(name, "fopen64")) map_push(table, "fopen", assoc_addr);
                 else if (!strcmp(name, "__time64")) map_push(table, "time", assoc_addr);
+                else if (!strcmp(name, "open64")) map_push(table, "open", assoc_addr);
                 else map_push(table, name, assoc_addr);
             }
         }
         else {
-            elf32_rela_t* p_rel = rel_data;
+            elf32_rela_t* p_rel = (elf32_rela_t*)rel_data;
             for (size_t i = 0u; i < num_rel; i++) {
                 uint32_t sym_idx = ELF32_R_SYM(p_rel[i].r_info);
                 if (sym_idx == 0) continue;
 
-                /* calculate the name for the symbol. */
                 char* name = (char*)str_data + p_sym[sym_idx].st_name;
                 if (!name || name[0] == '\0') continue;
-                if (strstr(name, "tapi_")) continue; /* we want to ignore tapi symbols. */
+                if (strstr(name, "tapi_")) continue;
 
-                /* calculate the associated stub address. */
-                uintptr_t offset = pair->first + pair->entry * i;
+                uintptr_t offset = first + entry * i;
                 void* assoc_addr = (void*)(elf_address + plt_address + offset);
-
-                /* create a plt entry and add it (exception for certain cases TODO: add list of exceptions). */
                 if (!strcmp(name, "fopen64")) map_push(table, "fopen", assoc_addr);
                 else if (!strcmp(name, "__time64")) map_push(table, "time", assoc_addr);
+                else if (!strcmp(name, "open64")) map_push(table, "open", assoc_addr);
                 else map_push(table, name, assoc_addr);
             }
         }
     }
 
     /* free everything. */
-    free(sym_data);
-    free(str_data);
-    free(rel_data);
-    free(plt_data);
     elf_free(elf);
 #elif defined(TAPI_WINDOWS)
     /* create the map. */
@@ -324,7 +233,6 @@ lnk_init(void)
     /* iterate... */
     PIMAGE_IMPORT_DESCRIPTOR desc_iter = (PIMAGE_IMPORT_DESCRIPTOR)(base_module + directory.VirtualAddress);
     for (; desc_iter->Name; ++desc_iter) {
-
         /* we need to calculate the original thunk address, sometimes desc_iter->FirstThunk == 0. */
         PIMAGE_THUNK_DATA thunk_orig = (PIMAGE_THUNK_DATA)(base_module + desc_iter->OriginalFirstThunk),
             thunk_first = (PIMAGE_THUNK_DATA)(base_module + desc_iter->FirstThunk);
@@ -332,8 +240,6 @@ lnk_init(void)
         for (; thunk_orig->u1.AddressOfData; ++thunk_orig, ++thunk_first) {
             if (IMAGE_SNAP_BY_ORDINAL(thunk_orig->u1.Ordinal)) /* ordinal number instead of fun name. */
                 continue;
-
-            /* get the actual import, then make a entry within our lookup table. */
             PIMAGE_IMPORT_BY_NAME import = (PIMAGE_IMPORT_BY_NAME)(base_module + thunk_orig->u1.AddressOfData);
             map_push(table, import->Name, &thunk_first->u1.Function);
         }
@@ -393,7 +299,7 @@ lnk_qr_thunk(void* address) {
 };
 #endif  
 
-/** @brief clean up the internal plt_table. */
+/** @brief clean up the internal table. */
 void
 lnk_cleanup(void) {
     map_cleanup(table);

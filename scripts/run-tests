@@ -17,8 +17,9 @@ run_per_arch qemu-amd64 x86_64-linux-gnu x86_64/tests/integration/test_capture i
 run_per_arch qemu-amd64 x86_64-linux-gnu x86_64/tests/integration/test_mock int_test_mock
 run_per_arch qemu-amd64 x86_64-linux-gnu x86_64/tests/integration/test_special_mock int_test_special_mock
 run_per_arch qemu-amd64 x86_64-linux-gnu x86_64/tests/integration/test_auto_mock int_test_auto_mock
-# the one smoke test as well, others are ran on independent systems for testing.
+# individual smoke tests for msvc (possibly unix) are ran separately.
 run_per_arch qemu-amd64 x86_64-linux-gnu x86_64/tests/smoke/test_posix smoke_test_posix
+run_per_arch qemu-amd64 x86_64-linux-gnu x86_64/tests/smoke/test_nix smoke_test_nix
 
 # run x86_64 UNIT tests.
 run_per_arch qemu-amd64 x86_64-linux-gnu x86_64/tests/unit/test_det unit_test_det
@@ -34,6 +35,7 @@ run_per_arch qemu-aarch64 aarch64-linux-gnu aarch64/tests/integration/test_mock 
 run_per_arch qemu-aarch64 aarch64-linux-gnu aarch64/tests/integration/test_special_mock int_test_special_mock
 run_per_arch qemu-aarch64 aarch64-linux-gnu aarch64/tests/integration/test_auto_mock int_test_auto_mock
 run_per_arch qemu-aarch64 aarch64-linux-gnu aarch64/tests/smoke/test_posix smoke_test_posix
+run_per_arch qemu-aarch64 aarch64-linux-gnu aarch64/tests/smoke/test_nix smoke_test_nix
 run_per_arch qemu-aarch64 aarch64-linux-gnu aarch64/tests/unit/test_det unit_test_det
 run_per_arch qemu-aarch64 aarch64-linux-gnu aarch64/tests/unit/test_sig unit_test_sig
 run_per_arch qemu-aarch64 aarch64-linux-gnu aarch64/tests/unit/test_map unit_test_map
@@ -47,6 +49,7 @@ run_per_arch qemu-i386 x86-linux-gnu x86/tests/integration/test_mock int_test_mo
 run_per_arch qemu-i386 x86-linux-gnu x86/tests/integration/test_special_mock int_test_special_mock
 run_per_arch qemu-i386 x86-linux-gnu x86/tests/integration/test_auto_mock int_test_auto_mock
 run_per_arch qemu-i386 x86-linux-gnu x86/tests/smoke/test_posix smoke_test_posix
+run_per_arch qemu-i386 x86-linux-gnu x86/tests/smoke/test_nix smoke_test_nix
 run_per_arch qemu-i386 x86-linux-gnu x86/tests/unit/test_det unit_test_det
 run_per_arch qemu-i386 x86-linux-gnu x86/tests/unit/test_sig unit_test_sig
 run_per_arch qemu-i386 x86-linux-gnu x86/tests/unit/test_map unit_test_map
@@ -60,6 +63,7 @@ run_per_arch qemu-arm arm-linux-gnueabihf arm32/tests/integration/test_mock int_
 run_per_arch qemu-arm arm-linux-gnueabihf arm32/tests/integration/test_special_mock int_test_special_mock
 run_per_arch qemu-arm arm-linux-gnueabihf arm32/tests/integration/test_auto_mock int_test_auto_mock
 run_per_arch qemu-arm arm-linux-gnueabihf arm32/tests/smoke/test_posix smoke_test_posix
+run_per_arch qemu-arm arm-linux-gnueabihf arm32/tests/smoke/test_nix smoke_test_nix
 run_per_arch qemu-arm arm-linux-gnueabihf arm32/tests/unit/test_det unit_test_det
 run_per_arch qemu-arm arm-linux-gnueabihf arm32/tests/unit/test_sig unit_test_sig
 run_per_arch qemu-arm arm-linux-gnueabihf arm32/tests/unit/test_map unit_test_map
